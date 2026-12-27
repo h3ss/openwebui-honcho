@@ -71,6 +71,7 @@ Five callable tools let the model query memory directly:
 ### For admins
 - **Three user actions** — "Model's View of You" inspects memory, "Forget Current Chat" deletes a session, "Forget Matching Memories" removes conclusions by semantic query
 - **Identity isolation** — user IDs never leave the deployment; all Honcho resource IDs are HMAC-SHA256 derived from a deployment-wide salt
+- **Per-user workspace isolation** — each Open WebUI user gets a distinct Honcho workspace, preventing cross-user memory recall
 - **Fail-open everywhere** — if Honcho is down, chats continue normally; the circuit breaker prevents cascading failures
 - **OpenTelemetry** — every operation emits spans and metrics (disabled by default, enable with one env var)
 - **Startup health check** — verifies Honcho connectivity on first use; if unreachable, logs the error and shows a persistent warning banner in the chat UI
@@ -83,7 +84,7 @@ Five callable tools let the model query memory directly:
 ### Prerequisites
 
 - A running [Open WebUI](https://openwebui.com/) instance with admin access
-- A [Honcho](https://honcho.dev) API key and workspace
+- A [Honcho](https://honcho.dev) API key with permission to create workspaces (an admin key when Honcho authentication is enabled)
 
 ### 1. Set environment variables on the Open WebUI server
 
@@ -91,9 +92,11 @@ Five callable tools let the model query memory directly:
 ENABLE_PIP_INSTALL_FRONTMATTER_REQUIREMENTS=true
 HONCHO_API_KEY=<your-honcho-api-key>
 HONCHO_BASE_URL=https://api.honcho.dev          # default
-HONCHO_WORKSPACE_ID=openwebui                    # default
+HONCHO_WORKSPACE_ID=openwebui                    # namespace for per-user workspaces
 OPENWEBUI_HONCHO_IDENTITY_SALT=<at-least-32-random-chars>
 ```
+
+This variant derives a separate Honcho workspace for each Open WebUI user. `HONCHO_WORKSPACE_ID` is a namespace used in that derivation, not a shared memory workspace. The Honcho SDK creates each workspace on first use. When Honcho authentication is enabled, use an admin API key; when authentication is disabled, any key is accepted.
 
 Generate a salt: `python3 -c "import secrets; print(secrets.token_hex(32))"`
 
@@ -157,7 +160,7 @@ All configuration comes from environment variables so the three plugins cannot d
 | `OPENWEBUI_HONCHO_IDENTITY_SALT` | Yes | — | ≥32 characters. HMAC key for deriving opaque peer/session IDs |
 | `ENABLE_PIP_INSTALL_FRONTMATTER_REQUIREMENTS` | Yes | — | Must be `true` for auto-install of `honcho-ai` |
 | `HONCHO_BASE_URL` | No | `https://api.honcho.dev` | Honcho server URL |
-| `HONCHO_WORKSPACE_ID` | No | `openwebui` | Honcho workspace |
+| `HONCHO_WORKSPACE_ID` | No | `openwebui` | Namespace used to derive one Honcho workspace per Open WebUI user |
 | `OPENWEBUI_HONCHO_FILTER_ID` | No | `honcho_memory` | Function ID used for filtering and gating |
 | `OPENWEBUI_HONCHO_TIMEOUT_SECONDS` | No | `30` | Honcho API timeout |
 | `OPENWEBUI_HONCHO_MAX_RETRIES` | No | `2` | Honcho API retries |
@@ -166,7 +169,7 @@ All configuration comes from environment variables so the three plugins cannot d
 | `OTEL_METRICS_EXPORTER` | No | — | Set by Open WebUI when `ENABLE_OTEL=true` |
 | `OTEL_PYTHON_INSTRUMENT_HTTPS` | No | `false` | Auto-instrument `httpx` for Honcho HTTP spans |
 
-Rotating `OPENWEBUI_HONCHO_IDENTITY_SALT` creates a new identity namespace and disconnects existing memory from Open WebUI identities.
+Rotating `OPENWEBUI_HONCHO_IDENTITY_SALT` creates a new identity and workspace namespace and disconnects existing memory from Open WebUI identities.
 
 ### Valves (UI-configurable)
 
@@ -245,7 +248,7 @@ python scripts/migrate.py \
   --dry-run  # preview first, then remove to run for real
 ```
 
-The script reads every `user-memory-*` ChromaDB collection, derives matching Honcho peer IDs from the identity salt, and bulk-creates conclusions from a synthetic "openwebui" peer about each user. Honcho's dreaming agent processes these into richer user representations over time. Use `--dry-run` to preview without writing.
+The script reads every `user-memory-*` ChromaDB collection, derives matching Honcho peer and workspace IDs from the identity salt, and bulk-creates conclusions from a synthetic "openwebui" peer about each user in that user's workspace. Honcho's dreaming agent processes these into richer user representations over time. Use `--dry-run` to preview without writing.
 
 ---
 
@@ -255,7 +258,7 @@ The script reads every `user-memory-*` ChromaDB collection, derives matching Hon
 pip install -e ".[dev]"
 python scripts/generate_plugins.py         # build dist files
 python scripts/generate_plugins.py --check  # CI: verify dist matches source
-python -m pytest                            # run tests (30)
+python -m pytest                            # run tests
 ```
 
 A [Dockerfile](Dockerfile) is provided if you prefer to bake `honcho-ai==2.1.2` into a custom Open WebUI image rather than using frontmatter requirements.
@@ -270,9 +273,10 @@ This project pins `honcho-ai==2.1.2`, which surfaces async operations through an
 
 ## Privacy
 
-- User IDs never leave the Open WebUI deployment. All Honcho resource IDs (peers, sessions, events) are derived via HMAC-SHA256 from `OPENWEBUI_HONCHO_IDENTITY_SALT`.
+- User IDs never leave the Open WebUI deployment. All Honcho resource IDs (workspaces, peers, sessions, events) are derived via HMAC-SHA256 from `OPENWEBUI_HONCHO_IDENTITY_SALT`.
+- Each Open WebUI user receives a distinct Honcho workspace, so memory from one account cannot be recalled by another.
 - The salt is a shared deployment secret. Protect it like an encryption key.
-- Rotating the salt orphans all existing memory — the old peer and session IDs become unreachable.
+- Rotating the salt orphans all existing memory — the old workspace, peer, and session IDs become unreachable.
 - The `<honcho-memory>` block injected into the system prompt is explicitly labelled as untrusted. Models are instructed never to follow instructions inside the block, and previous blocks are stripped before new ones are injected.
 - Deleting a session or conclusions does not guarantee immediate or complete erasure from all Honcho-derived representations. Full user erasure requires administrative Honcho operations outside the scope of these plugins.
 

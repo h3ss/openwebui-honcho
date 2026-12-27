@@ -15,9 +15,9 @@ Ask the user for each of these. Do not proceed until every required item is know
 |---|---|---|
 | Open WebUI base URL | Yes | The URL they open in a browser, e.g. `http://localhost:3000` |
 | Open WebUI admin API key | Yes | **Settings → Account → API Keys → Create API Key** |
-| Honcho API key | Yes | From [honcho.dev](https://honcho.dev) — create a workspace, copy the key |
+| Honcho API key | Yes | Admin key when Honcho authentication is enabled; otherwise any key |
 | Honcho base URL | No | Defaults to `https://api.honcho.dev` |
-| Honcho workspace ID | No | Defaults to `openwebui` |
+| Honcho workspace ID | No | Namespace for per-user workspaces; defaults to `openwebui` |
 | Identity salt | No | Auto-generated if not provided (≥32 random characters) |
 
 ### Prompt template
@@ -26,9 +26,9 @@ Ask the user for each of these. Do not proceed until every required item is know
 >
 > 1. Your **Open WebUI URL** (e.g. `http://localhost:3000`)
 > 2. An **admin API key** from Open WebUI (Settings → Account → API Keys)
-> 3. Your **Honcho API key** (from honcho.dev)
+> 3. Your **Honcho API key** (an admin key when authentication is enabled)
 >
-> Optionally: a custom Honcho base URL or workspace ID. I'll use defaults if
+> Optionally: a custom Honcho base URL or workspace namespace. I'll use defaults if
 > you skip those.
 
 ---
@@ -95,9 +95,11 @@ The user must add these to the Open WebUI server's environment:
 ENABLE_PIP_INSTALL_FRONTMATTER_REQUIREMENTS=true
 HONCHO_API_KEY=<honcho-api-key>
 HONCHO_BASE_URL=<honcho-base-url-or-default>
-HONCHO_WORKSPACE_ID=<workspace-id-or-default>
+HONCHO_WORKSPACE_ID=<workspace-namespace-or-default>  # namespace for per-user workspaces
 OPENWEBUI_HONCHO_IDENTITY_SALT=<salt>
 ```
+
+Each Open WebUI user receives a separate Honcho workspace derived from their user ID and the identity salt. The Honcho SDK creates workspaces on first use. When Honcho authentication is enabled, the API key must be an admin key.
 
 Ask the user: **"How do you run Open WebUI — Docker, docker-compose, systemd, or something else?"**
 
@@ -121,7 +123,7 @@ python scripts/install.py \
   --api-key <ADMIN_API_KEY>
 ```
 
-If the Honcho workspace isn't the default `openwebui`, add `--workspace-id`.
+The workspace namespace is configured through Open WebUI's environment; the install script only uploads the plugin components.
 
 ### Expected success output
 
@@ -396,7 +398,7 @@ If you see UUID-style IDs, Honcho isn't backing the memory endpoint. If you see
 ENABLE_PIP_INSTALL_FRONTMATTER_REQUIREMENTS=true  # required
 HONCHO_API_KEY=                                    # required
 HONCHO_BASE_URL=https://api.honcho.dev             # default
-HONCHO_WORKSPACE_ID=openwebui                      # default
+HONCHO_WORKSPACE_ID=openwebui                      # namespace for per-user workspaces
 OPENWEBUI_HONCHO_IDENTITY_SALT=                    # required, ≥32 chars
 OPENWEBUI_HONCHO_FILTER_ID=honcho_memory           # default
 OPENWEBUI_HONCHO_TIMEOUT_SECONDS=30                # default
