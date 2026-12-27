@@ -29,6 +29,7 @@ __all__ = [
     "circuit_allows",
     "record_result",
     "derive_id",
+    "derive_workspace_id",
     "derive_identity",
     "derive_event_id",
     "is_supported_chat",
@@ -283,6 +284,11 @@ def derive_id(prefix: str, value: str, salt: str) -> str:
     return f"{prefix}_{digest}"
 
 
+def derive_workspace_id(user_id: str, namespace: str, salt: str) -> str:
+    """Derive a stable, opaque Honcho workspace ID for one Open WebUI user."""
+    return derive_id("ws", f"{namespace}\0{user_id}", salt)
+
+
 def derive_identity(user_id: str, model_id: str, chat_id: str, salt: str) -> Identity:
     """Derive scoped peer and session IDs for an Open WebUI request."""
     return Identity(
@@ -427,8 +433,8 @@ def format_context(peer_card: list[str] | None, representation: str | None) -> s
 class HonchoService:
     """Strictly scoped Honcho operations for the current user and model."""
 
-    _client: Honcho | None = None
-    _client_key: tuple[Any, ...] | None = None
+    _clients: OrderedDict[tuple[Any, ...], Honcho] = OrderedDict()
+    _client_cache_limit = 128
     _init_lock = asyncio.Lock()
     _resource_lock = asyncio.Lock()
     _capture_locks: dict[tuple[str, str], asyncio.Lock] = {}
@@ -441,27 +447,36 @@ class HonchoService:
     def __init__(self, config: RuntimeConfig):
         self.config = config
 
-    async def client(self) -> Honcho:
-        """Return the process-cached Honcho client for the current configuration."""
+    async def client(self, user_id: str) -> Honcho:
+        """Return a cached Honcho client for the current user's workspace."""
+        workspace_id = derive_workspace_id(
+            user_id, self.config.workspace_id, self.config.identity_salt
+        )
         key = (
             self.config.api_key,
             self.config.base_url,
-            self.config.workspace_id,
+            workspace_id,
             self.config.timeout_seconds,
             self.config.max_retries,
         )
         async with self._init_lock:
-            if self.__class__._client is None or self.__class__._client_key != key:
-                self.__class__._client = Honcho(
-                    api_key=self.config.api_key,
-                    base_url=self.config.base_url,
-                    workspace_id=self.config.workspace_id,
-                    timeout=self.config.timeout_seconds,
-                    max_retries=self.config.max_retries,
-                )
-                self.__class__._client_key = key
-                self.__class__._resources.clear()
-        return self.__class__._client
+            client = self.__class__._clients.get(key)
+            if client is not None:
+                self.__class__._clients.move_to_end(key)
+                return client
+            client = Honcho(
+                api_key=self.config.api_key,
+                base_url=self.config.base_url,
+                workspace_id=workspace_id,
+                timeout=self.config.timeout_seconds,
+                max_retries=self.config.max_retries,
+            )
+            self.__class__._clients[key] = client
+            self.__class__._clients.move_to_end(key)
+            while len(self.__class__._clients) > self._client_cache_limit:
+                self.__class__._clients.popitem(last=False)
+            self.__class__._resources.clear()
+        return client
 
     def _telemetry_attributes(self, operation: str) -> dict[str, Any]:
         return {"operation": operation}
@@ -474,7 +489,7 @@ class HonchoService:
             span.set_attribute("honcho.user_peer_id", user_peer_id)
             _success = True
             try:
-                peer = await (await self.client()).aio.peer(
+                peer = await (await self.client(user_id)).aio.peer(
                     user_peer_id,
                     configuration=PeerConfig(observe_me=True),
                 )
@@ -685,8 +700,11 @@ class HonchoService:
         self, user_id: str, model_id: str, chat_id: str
     ) -> tuple[Any, Any, Any, Identity]:
         """Resolve and cache the strictly scoped peers and session."""
+        workspace_id = derive_workspace_id(
+            user_id, self.config.workspace_id, self.config.identity_salt
+        )
         cache_key = (
-            self.config.workspace_id,
+            workspace_id,
             self.config.identity_salt,
             user_id,
             model_id,
@@ -724,7 +742,7 @@ class HonchoService:
             span.set_attribute("honcho.session_id", identity.session_id)
             _success = True
             try:
-                honcho = await self.client()
+                honcho = await self.client(user_id)
                 user_peer = await honcho.aio.peer(
                     identity.user_peer_id,
                     configuration=PeerConfig(observe_me=True),

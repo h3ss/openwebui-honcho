@@ -8,11 +8,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Per-user Honcho workspaces derived from Open WebUI user IDs, preventing cross-user memory recall
 - README restructured for OSS readability — table of contents, Why Honcho comparison section, Getting Help section
 - Contributor Covenant Code of Conduct (v3.0)
 - Wiki with How Memory Works, Deployment Patterns, Troubleshooting, and Identity & Privacy pages
 
 ### Changed
+- `scripts/migrate.py` writes each user's memories to their derived per-user workspace
 - README CI badge uncommented, AI-agent callout moved to bottom, status badge added
 - CONTRIBUTING.md updated with Conventional Commits and Keep a Changelog requirements
 

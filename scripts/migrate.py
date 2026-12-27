@@ -15,6 +15,10 @@ Usage:
         [--honcho-base-url https://api.honcho.dev] \\
         [--honcho-workspace-id openwebui] \\
         [--dry-run]
+
+Each user's memories are written to a separate Honcho workspace derived from
+their Open WebUI user ID. The workspace ID argument is the namespace used for
+that derivation.
 """
 
 import argparse
@@ -42,10 +46,10 @@ from honcho import Honcho
 # Import from the installed package when available, otherwise from the
 # local source tree.
 try:
-    from openwebui_honcho.core import derive_id
+    from openwebui_honcho.core import derive_id, derive_workspace_id
 except ImportError:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-    from openwebui_honcho.core import derive_id  # type: ignore[no-redef]
+    from openwebui_honcho.core import derive_id, derive_workspace_id  # type: ignore[no-redef]
 
 
 def main() -> None:
@@ -68,7 +72,7 @@ def main() -> None:
     parser.add_argument(
         "--honcho-workspace-id",
         default="openwebui",
-        help="Honcho workspace ID (default: openwebui)",
+        help="Namespace for per-user Honcho workspace IDs (default: openwebui)",
     )
     parser.add_argument(
         "--identity-salt",
@@ -112,23 +116,9 @@ def main() -> None:
 
     print(f"Found {len(user_collections)} user memory collection(s).")
 
-    # ---- Connect to Honcho --------------------------------------------------
-    if not args.dry_run:
-        honcho = Honcho(
-            api_key=args.honcho_api_key,
-            base_url=args.honcho_base_url,
-            workspace_id=args.honcho_workspace_id,
-        )
-    else:
-        honcho = None  # type: ignore[assignment]
-
-    # The synthetic peer represents "Open WebUI" as an observer of every user.
+    # Each user gets a separate Honcho workspace. The Honcho SDK uses
+    # get-or-create semantics when the first peer is requested.
     ow_peer_id = derive_id("ow", "openwebui", args.identity_salt)
-    if not args.dry_run:
-        ow_peer = honcho.peer(ow_peer_id)  # type: ignore[union-attr]
-        print(f"Open WebUI synthetic peer: {ow_peer_id}")
-    else:
-        print(f"[DRY RUN] Would create/get synthetic peer: {ow_peer_id}")
 
     total_facts = 0
     total_users = 0
@@ -157,10 +147,17 @@ def main() -> None:
             continue
 
         user_peer_id = derive_id("usr", user_id, args.identity_salt)
+        workspace_id = derive_workspace_id(user_id, args.honcho_workspace_id, args.identity_salt)
 
         if not args.dry_run:
-            user_peer = honcho.peer(user_peer_id)  # type: ignore[union-attr]
-            scope = ow_peer.conclusions_of(user_peer)  # type: ignore[union-attr]
+            honcho = Honcho(
+                api_key=args.honcho_api_key,
+                base_url=args.honcho_base_url,
+                workspace_id=workspace_id,
+            )
+            ow_peer = honcho.peer(ow_peer_id)
+            user_peer = honcho.peer(user_peer_id)
+            scope = ow_peer.conclusions_of(user_peer)
 
             batches = 0
             for i in range(0, len(facts), batch_size):
@@ -168,12 +165,12 @@ def main() -> None:
                 scope.create([{"content": fact} for fact in batch])
                 batches += 1
 
-            print(f"✓ {user_id}: {len(facts)} facts → {batches} batch(es)")
+            print(f"✓ {user_id}: {len(facts)} facts → {batches} batch(es) → {workspace_id}")
         else:
             batches = (len(facts) + batch_size - 1) // batch_size
             print(
                 f"[DRY RUN] {user_id}: {len(facts)} facts → {batches} batch(es) "
-                f"→ conclusions of {user_peer_id}"
+                f"→ conclusions of {user_peer_id} in workspace {workspace_id}"
             )
 
         total_facts += len(facts)

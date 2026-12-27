@@ -32,6 +32,51 @@ def test_identity_is_stable_namespaced_and_bounded():
     assert derive_event_id("user-1", "chat-1", "message-1", SALT).startswith("evt_")
 
 
+def test_workspace_identity_is_stable_and_user_scoped():
+    import openwebui_honcho.core as core
+
+    assert "derive_workspace_id" in core.__all__
+    derive_workspace_id = core.derive_workspace_id
+
+    first = derive_workspace_id("user-1", "openwebui", SALT)
+    second = derive_workspace_id("user-1", "openwebui", SALT)
+    other = derive_workspace_id("user-2", "openwebui", SALT)
+    other_namespace = derive_workspace_id("user-1", "other", SALT)
+
+    assert first == second
+    assert first != other
+    assert first != other_namespace
+    assert first.startswith("ws_")
+    assert all(character.isalnum() or character in "_-" for character in first)
+
+
+@pytest.mark.asyncio
+async def test_service_caches_clients_per_user_workspace(monkeypatch):
+    from openwebui_honcho.core import HonchoService, derive_workspace_id
+
+    service = HonchoService(
+        RuntimeConfig("key", "http://honcho", "openwebui", SALT, "honcho_memory", 30, 2)
+    )
+    monkeypatch.setattr(HonchoService, "_clients", OrderedDict(), raising=False)
+    created = []
+
+    class FakeHoncho:
+        def __init__(self, **kwargs):
+            created.append(kwargs)
+
+    monkeypatch.setattr("openwebui_honcho.core.Honcho", FakeHoncho)
+
+    first = await service.client("user-1")
+    second = await service.client("user-1")
+    other = await service.client("user-2")
+
+    assert first is second
+    assert other is not first
+    assert len(created) == 2
+    assert created[0]["workspace_id"] == derive_workspace_id("user-1", "openwebui", SALT)
+    assert created[1]["workspace_id"] == derive_workspace_id("user-2", "openwebui", SALT)
+
+
 def test_runtime_config_requires_strong_identity_salt(monkeypatch):
     monkeypatch.delenv("OPENWEBUI_HONCHO_IDENTITY_SALT", raising=False)
     with pytest.raises(Exception, match="IDENTITY_SALT"):
