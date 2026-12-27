@@ -147,9 +147,7 @@ def main() -> None:
             continue
 
         user_peer_id = derive_id("usr", user_id, args.identity_salt)
-        workspace_id = derive_workspace_id(
-            user_id, args.honcho_workspace_id, args.identity_salt
-        )
+        workspace_id = derive_workspace_id(user_id, args.honcho_workspace_id, args.identity_salt)
 
         if not args.dry_run:
             honcho = Honcho(
